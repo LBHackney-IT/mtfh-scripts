@@ -1,5 +1,8 @@
 import csv
 import json
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any, Literal
 
 
 def csv_to_dict_list(file_path: str, is_tsv: bool = False) -> list[dict]:
@@ -28,18 +31,6 @@ def csv_to_dict_list(file_path: str, is_tsv: bool = False) -> list[dict]:
     return result_list
 
 
-def dict_list_to_csv_rows(
-    dict_list: list[dict], header_row: list[str]
-) -> list[list[str]]:
-    csv_rows = []
-    for i, dict_item in enumerate(dict_list):
-        csv_row = []
-        for header in header_row:
-            csv_row.append(dict_item[header])
-        csv_rows.append(csv_row)
-    return csv_rows
-
-
 def csv_to_array(file_path: str) -> list[str]:
     with open(file_path, "r") as csv_file:
         csv_reader = csv.reader(csv_file)
@@ -47,3 +38,27 @@ def csv_to_array(file_path: str) -> list[str]:
         for row in csv_reader:
             data_array.append(row[0])
         return data_array
+
+
+def dict_list_to_file(
+    items: Sequence[dict[str, Any]],
+    output_file: Path | str,
+    columns: dict[str, Callable[[dict[str, Any]], Any]],
+    delimiter: Literal[",", "\t"] = "\t",
+) -> None:
+    """
+    Write extracted columns for a sequence of items to a delimited file.
+
+    :param items: Sequence of item dicts
+    :param output_file: Destination CSV/TSV file path
+    :param columns: Mapping of column heading to extractor callable taking an item dict
+    :param delimiter: Field delimiter (',' for CSV, '\\t' for TSV)
+    """
+    output_path = Path(output_file)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(output_path, "w", newline="", encoding="utf-8") as outfile:
+        writer = csv.writer(outfile, delimiter=delimiter, lineterminator="\n")
+        writer.writerow(list(columns.keys()))
+        for item in items:
+            writer.writerow([extractor(item) for extractor in columns.values()])
