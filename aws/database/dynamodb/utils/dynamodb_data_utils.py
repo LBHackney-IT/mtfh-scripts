@@ -6,6 +6,7 @@ from typing import Any, Unpack
 
 from mypy_boto3_dynamodb.service_resource import Table
 from mypy_boto3_dynamodb.type_defs import ScanInputTableScanTypeDef
+from progress.bar import Bar
 
 
 def fetch_all_items(
@@ -20,15 +21,17 @@ def fetch_all_items(
     :return: List of all scanned items
     """
     items: list[dict[str, Any]] = []
-    scan = table.scan(**scan_kwargs)
-    while True:
-        items.extend(scan.get("Items", []))
-
-        last_evaluated_key = scan.get("LastEvaluatedKey")
-        if not last_evaluated_key:
-            break
-        print(f"Scanned {len(items)} items - last key: {last_evaluated_key}")
-        scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
+    with Bar(f"Scanning {table.name}", max=table.item_count) as progress_bar:
         scan = table.scan(**scan_kwargs)
+        while True:
+            page_items = scan.get("Items", [])
+            items.extend(page_items)
+            progress_bar.next(scan.get("ScannedCount", len(page_items)))
+
+            last_evaluated_key = scan.get("LastEvaluatedKey")
+            if not last_evaluated_key:
+                break
+            scan_kwargs["ExclusiveStartKey"] = last_evaluated_key
+            scan = table.scan(**scan_kwargs)
 
     return items
