@@ -2,7 +2,6 @@ import json
 import os
 import uuid
 from dataclasses import asdict
-from datetime import datetime, timezone
 
 import progress.bar as progress
 import requests
@@ -14,9 +13,10 @@ from aws.database.domain.dynamo_domain_objects import Asset, AssetAddress
 from aws.database.dynamodb.utils.get_by_secondary_index import get_by_secondary_index
 from aws.database.opensearch.client.elasticsearch_client import LocalElasticsearchClient
 from aws.utils.csv_to_dict_list import csv_to_dict_list
+from aws.utils.sns import HackneySns
 from enums.enums import Stage
 
-STAGE = Stage.HOUSING_PRODUCTION
+STAGE = Stage.HOUSING_DEVELOPMENT
 FILE_PATH = "data/assets_to_load.tsv"
 ASSETS_LOAD_FILE = "assets_to_load.json"
 
@@ -28,6 +28,9 @@ asset_table: Table = session.resource("dynamodb").Table("Assets")
 
 # SSM client for fetching configuration like API URLs and SNS topic ARNs
 ssm_client: SSMClient = session.client("ssm")
+
+# Asset SNS client
+asset_sns = HackneySns(session, "asset")
 
 # Asset API
 path_asset_api = f"/housing-tl/{STAGE.to_env_name()}/property-api-url"
@@ -106,52 +109,13 @@ def create_asset_dynamo(asset: dict) -> bool:
     if len(matching_assets) >= 0:  # if any assets found, delete so event re-creates it
         for match in matching_assets:
             elasticsearch_client.delete(doc_id=match["id"])
-    emit_asset_created_event(stripped_asset)  # Create in search
+    asset_sns.emit_event(
+        "AssetCreatedEvent",
+        stripped_asset["id"],
+        {"oldData": None, "newData": stripped_asset},
+    )  # Create in search
 
     return True
-
-
-def create_sns_message(
-    event_type: str,
-    user: dict,
-    entity_id: str,
-    event_data: dict,
-) -> dict:
-    return {
-        "id": entity_id,
-        "eventType": event_type,
-        "sourceDomain": "new-properties-load-script-2026",
-        "sourceSystem": "new-properties-load-script-2026",
-        "version": "v1",
-        "correlationId": str(uuid.uuid4()),
-        "dateTime": datetime.now(timezone.utc).isoformat(),
-        "user": user,
-        "entityId": entity_id,
-        "eventData": event_data,
-    }
-
-
-def emit_asset_created_event(asset: dict):
-    sns_client = session.client("sns")
-    topic_arn = ssm_client.get_parameter(
-        Name=f"/sns-topic/{STAGE.to_env_name()}/asset/arn"
-    )["Parameter"].get("Value")
-    assert topic_arn, "Asset Created SNS Topic ARN not found in SSM"
-    message = create_sns_message(
-        event_type="AssetCreatedEvent",
-        user={"name": "Adam", "email": "adam.tracy@hackney.gov.uk"},
-        entity_id=asset["id"],
-        event_data={
-            "oldData": None,
-            "newData": asset,
-        },
-    )
-    sns_client.publish(
-        TopicArn=topic_arn,
-        Message=json.dumps({"default": json.dumps(message)}),
-        MessageStructure="json",
-        MessageGroupId="fake",
-    )
 
 
 def generate_assets_json() -> list[dict]:
